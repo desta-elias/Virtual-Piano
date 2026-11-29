@@ -70,6 +70,10 @@
   color: var(--state-warn);
 }
 
+.audio-status-readout.is-error {
+  color: var(--state-record);
+}
+
 .piano-nav-bar {
   display: flex;
   align-items: center;

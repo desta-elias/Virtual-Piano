@@ -1,4 +1,4 @@
-import { INSTRUMENTS, MAX_OCTAVE, MIN_OCTAVE } from '../config/settings.js';
+import { INSTRUMENTS, MAX_OCTAVE, MIN_OCTAVE, getInstrumentById } from '../config/settings.js';
 import { createElement } from '../utils/dom.js';
 import { formatDuration } from '../utils/helpers.js';
 
@@ -8,7 +8,6 @@ export class ControlPanelComponent {
     this.settings = { ...initialSettings };
     this.callbacks = callbacks;
 
-    this.instrumentButtons = new Map();
     this.#render();
     this.syncSettings(this.settings);
     this.syncRecordingState({
@@ -35,36 +34,66 @@ export class ControlPanelComponent {
 
     const grid = createElement('div', { className: 'controls-grid' });
 
-    // Instrument selector
+    // Instrument selector (opens searchable library + quick prev/next cycle)
     const instBlock = createElement('div', { className: 'control-block control-block--full' });
     const instLabelRow = createElement('div', { className: 'control-label-row' });
     const instLabel = createElement('span', { className: 'control-label', text: 'Instrument' });
-    this.instDescEl = createElement('span', { className: 'deck-panel-subtitle' });
-    instLabelRow.append(instLabel, this.instDescEl);
+    this.instCategoryEl = createElement('span', { className: 'deck-panel-subtitle' });
+    instLabelRow.append(instLabel, this.instCategoryEl);
 
-    const instGroup = createElement('div', {
-      className: 'segmented-group',
-      attrs: { role: 'radiogroup', 'aria-label': 'Instrument voice' },
+    const selectorBar = createElement('div', { className: 'instrument-selector-bar' });
+
+    this.instTriggerBtn = createElement('button', {
+      className: 'instrument-trigger-btn',
+      attrs: {
+        type: 'button',
+        'aria-label': 'Open searchable instrument library',
+      },
+    });
+    const triggerTextWrap = createElement('span', { className: 'instrument-trigger-text' });
+    this.instNameEl = createElement('span', {
+      className: 'instrument-trigger-name',
+      text: 'Grand Piano',
+    });
+    this.instDescEl = createElement('span', {
+      className: 'instrument-trigger-desc',
+      text: 'Balanced concert grand with natural harmonic resonance',
+    });
+    triggerTextWrap.append(this.instNameEl, this.instDescEl);
+
+    const triggerActionLabel = createElement('span', {
+      className: 'instrument-trigger-action tabular-nums',
+      text: `Browse (${INSTRUMENTS.length})`,
+    });
+    this.instTriggerBtn.append(triggerTextWrap, triggerActionLabel);
+    this.instTriggerBtn.addEventListener('click', (e) => {
+      if (e.detail > 0) this.instTriggerBtn.blur();
+      this.callbacks.onOpenLibrary?.();
     });
 
-    for (const inst of INSTRUMENTS) {
-      const btn = createElement('button', {
-        className: 'segmented-btn',
-        text: inst.label,
-        attrs: {
-          type: 'button',
-          role: 'radio',
-          'aria-checked': 'false',
-          'data-instrument': inst.id,
-        },
-      });
-      btn.addEventListener('click', () => {
-        this.callbacks.onInstrumentChange?.(inst.id);
-      });
-      this.instrumentButtons.set(inst.id, btn);
-      instGroup.append(btn);
-    }
-    instBlock.append(instLabelRow, instGroup);
+    const quickNavGroup = createElement('div', { className: 'instrument-quick-nav' });
+    this.instPrevBtn = createElement('button', {
+      className: 'studio-btn studio-btn--icon-sm',
+      text: '‹',
+      attrs: { type: 'button', 'aria-label': 'Previous instrument', title: 'Previous instrument' },
+    });
+    this.instNextBtn = createElement('button', {
+      className: 'studio-btn studio-btn--icon-sm',
+      text: '›',
+      attrs: { type: 'button', 'aria-label': 'Next instrument', title: 'Next instrument' },
+    });
+    this.instPrevBtn.addEventListener('click', (e) => {
+      if (e.detail > 0) this.instPrevBtn.blur();
+      this.callbacks.onStepInstrument?.(-1);
+    });
+    this.instNextBtn.addEventListener('click', (e) => {
+      if (e.detail > 0) this.instNextBtn.blur();
+      this.callbacks.onStepInstrument?.(1);
+    });
+    quickNavGroup.append(this.instPrevBtn, this.instNextBtn);
+
+    selectorBar.append(this.instTriggerBtn, quickNavGroup);
+    instBlock.append(instLabelRow, selectorBar);
 
     // Master Volume
     const volBlock = createElement('div', { className: 'control-block' });
@@ -92,6 +121,7 @@ export class ControlPanelComponent {
       this.volValueEl.textContent = `${Math.round(val * 100)}%`;
       this.callbacks.onVolumeChange?.(val);
     });
+    this.volSlider.addEventListener('pointerup', () => this.volSlider.blur());
     volBlock.append(volLabelRow, this.volSlider);
 
     // Keyboard Octave Stepper
@@ -117,8 +147,14 @@ export class ControlPanelComponent {
       attrs: { type: 'button', 'aria-label': 'Raise keyboard octave' },
     });
 
-    this.octDownBtn.addEventListener('click', () => this.callbacks.onOctaveStep?.(-1));
-    this.octUpBtn.addEventListener('click', () => this.callbacks.onOctaveStep?.(1));
+    this.octDownBtn.addEventListener('click', (e) => {
+      if (e.detail > 0) this.octDownBtn.blur();
+      this.callbacks.onOctaveStep?.(-1);
+    });
+    this.octUpBtn.addEventListener('click', (e) => {
+      if (e.detail > 0) this.octUpBtn.blur();
+      this.callbacks.onOctaveStep?.(1);
+    });
     octStepper.append(this.octDownBtn, this.octReadoutEl, this.octUpBtn);
     octBlock.append(octLabelRow, octStepper);
 
@@ -148,6 +184,7 @@ export class ControlPanelComponent {
       this.revValueEl.textContent = `${Math.round(val * 100)}%`;
       this.callbacks.onReverbChange?.(val);
     });
+    this.revSlider.addEventListener('pointerup', () => this.revSlider.blur());
     revBlock.append(revLabelRow, this.revSlider);
 
     // Chorus
@@ -176,6 +213,7 @@ export class ControlPanelComponent {
       this.choValueEl.textContent = `${Math.round(val * 100)}%`;
       this.callbacks.onChorusChange?.(val);
     });
+    this.choSlider.addEventListener('pointerup', () => this.choSlider.blur());
     choBlock.append(choLabelRow, this.choSlider);
 
     // Sustain Pedal
@@ -196,7 +234,8 @@ export class ControlPanelComponent {
       text: 'OFF',
     });
     this.sustainBtn.append(this.sustainLabelText, this.sustainStateText);
-    this.sustainBtn.addEventListener('click', () => {
+    this.sustainBtn.addEventListener('click', (e) => {
+      if (e.detail > 0) this.sustainBtn.blur();
       this.callbacks.onSustainToggle?.();
     });
     sustainBlock.append(sustainLabelRow, this.sustainBtn);
@@ -247,10 +286,22 @@ export class ControlPanelComponent {
       attrs: { type: 'button' },
     });
 
-    this.recordBtn.addEventListener('click', () => this.callbacks.onRecordStart?.());
-    this.stopBtn.addEventListener('click', () => this.callbacks.onRecordStop?.());
-    this.playBtn.addEventListener('click', () => this.callbacks.onRecordPlayPause?.());
-    this.clearBtn.addEventListener('click', () => this.callbacks.onRecordClear?.());
+    this.recordBtn.addEventListener('click', (e) => {
+      if (e.detail > 0) this.recordBtn.blur();
+      this.callbacks.onRecordStart?.();
+    });
+    this.stopBtn.addEventListener('click', (e) => {
+      if (e.detail > 0) this.stopBtn.blur();
+      this.callbacks.onRecordStop?.();
+    });
+    this.playBtn.addEventListener('click', (e) => {
+      if (e.detail > 0) this.playBtn.blur();
+      this.callbacks.onRecordPlayPause?.();
+    });
+    this.clearBtn.addEventListener('click', (e) => {
+      if (e.detail > 0) this.clearBtn.blur();
+      this.callbacks.onRecordClear?.();
+    });
 
     transport.append(this.recordBtn, this.stopBtn, this.playBtn, this.clearBtn);
 
@@ -275,8 +326,14 @@ export class ControlPanelComponent {
       },
     });
 
-    this.exportMidiBtn.addEventListener('click', () => this.callbacks.onExportMidi?.());
-    this.exportAudioBtn.addEventListener('click', () => this.callbacks.onExportAudio?.());
+    this.exportMidiBtn.addEventListener('click', (e) => {
+      if (e.detail > 0) this.exportMidiBtn.blur();
+      this.callbacks.onExportMidi?.();
+    });
+    this.exportAudioBtn.addEventListener('click', (e) => {
+      if (e.detail > 0) this.exportAudioBtn.blur();
+      this.callbacks.onExportAudio?.();
+    });
 
     exportActions.append(this.exportMidiBtn, this.exportAudioBtn);
     exportRow.append(this.recNotesMetaEl, exportActions);
@@ -297,13 +354,10 @@ export class ControlPanelComponent {
     this.settings = { ...settings };
 
     // Instrument
-    for (const [id, btn] of this.instrumentButtons.entries()) {
-      const isSelected = id === settings.instrument;
-      btn.classList.toggle('is-active', isSelected);
-      btn.setAttribute('aria-checked', isSelected ? 'true' : 'false');
-    }
-    const instMeta = INSTRUMENTS.find((item) => item.id === settings.instrument);
-    this.instDescEl.textContent = instMeta ? instMeta.description : '';
+    const instMeta = getInstrumentById(settings.instrument);
+    this.instNameEl.textContent = instMeta.label;
+    this.instCategoryEl.textContent = instMeta.category;
+    this.instDescEl.textContent = instMeta.description;
 
     // Sliders
     const volPct = Math.round(settings.volume * 100);

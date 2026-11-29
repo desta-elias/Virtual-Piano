@@ -11,11 +11,28 @@ export function formatDuration(ms) {
   return `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}.${tenths}`;
 }
 
+const NON_TEXT_INPUT_TYPES = new Set([
+  'range',
+  'button',
+  'submit',
+  'reset',
+  'checkbox',
+  'radio',
+  'color',
+  'file',
+  'image',
+  'hidden',
+]);
+
 export function isEditableElement(target) {
   if (!target || !(target instanceof Element)) return false;
   const tagName = target.tagName.toLowerCase();
-  if (tagName === 'input' || tagName === 'textarea' || tagName === 'select') {
+  if (tagName === 'textarea' || tagName === 'select') {
     return true;
+  }
+  if (tagName === 'input') {
+    const inputType = (target.getAttribute('type') || 'text').toLowerCase();
+    return !NON_TEXT_INPUT_TYPES.has(inputType);
   }
   return target.isContentEditable === true;
 }

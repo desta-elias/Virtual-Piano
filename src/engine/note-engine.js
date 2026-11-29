@@ -26,7 +26,7 @@ export class NoteEngine {
     if (!wasActive) {
       this.audioEngine?.triggerNoteAttack(note, velocity);
       this.onVisualNoteChange(note, true);
-      if (sourceId !== 'playback') {
+      if (!sourceId.startsWith('playback')) {
         this.onRecordNoteOn(note, velocity);
       }
     }
@@ -42,7 +42,7 @@ export class NoteEngine {
       this.activeSources.delete(note);
       this.audioEngine?.triggerNoteRelease(note);
       this.onVisualNoteChange(note, false);
-      if (sourceId !== 'playback') {
+      if (!sourceId.startsWith('playback')) {
         this.onRecordNoteOff(note);
       }
     }
@@ -63,7 +63,8 @@ export class NoteEngine {
     const activeNotes = Array.from(this.activeSources.keys());
     for (const note of activeNotes) {
       const sources = this.activeSources.get(note);
-      const hadLiveInput = sources && !sources.has('playback');
+      const hadLiveInput =
+        Boolean(sources) && Array.from(sources).some((sourceId) => !sourceId.startsWith('playback'));
       this.activeSources.delete(note);
       this.onVisualNoteChange(note, false);
       if (hadLiveInput) {

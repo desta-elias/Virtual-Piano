@@ -1,10 +1,29 @@
 import { DEFAULT_SETTINGS, INSTRUMENTS, MAX_OCTAVE, MIN_OCTAVE } from '../config/settings.js';
-import { createDefaultKeyMapping } from '../config/keyboard-mapping.js';
+import { createDefaultKeyMapping, normalizeKeyBinding } from '../config/keyboard-mapping.js';
 import { clamp } from './helpers.js';
 
 const STORAGE_KEY = 'atelier_grand_piano_settings_v1';
 
 const VALID_INSTRUMENTS = new Set(INSTRUMENTS.map((item) => item.id));
+
+function sanitizeKeyMapping(rawMapping) {
+  const defaultMapping = createDefaultKeyMapping();
+  if (!rawMapping || typeof rawMapping !== 'object') {
+    return defaultMapping;
+  }
+
+  const sanitized = { ...defaultMapping };
+  for (const slotId of Object.keys(defaultMapping)) {
+    const candidate = rawMapping[slotId];
+    if (typeof candidate === 'string' && candidate.trim().length > 0) {
+      const normalized = normalizeKeyBinding(candidate);
+      if (normalized) {
+        sanitized[slotId] = normalized;
+      }
+    }
+  }
+  return sanitized;
+}
 
 export function loadSettings() {
   try {
@@ -18,31 +37,25 @@ export function loadSettings() {
       return structuredClone(DEFAULT_SETTINGS);
     }
 
-    const defaultMapping = createDefaultKeyMapping();
-    const mergedMapping =
-      parsed.keyMapping && typeof parsed.keyMapping === 'object'
-        ? { ...defaultMapping, ...parsed.keyMapping }
-        : defaultMapping;
-
     return {
       volume:
-        typeof parsed.volume === 'number'
+        typeof parsed.volume === 'number' && Number.isFinite(parsed.volume)
           ? clamp(parsed.volume, 0, 1)
           : DEFAULT_SETTINGS.volume,
       instrument: VALID_INSTRUMENTS.has(parsed.instrument)
         ? parsed.instrument
         : DEFAULT_SETTINGS.instrument,
       baseOctave:
-        typeof parsed.baseOctave === 'number'
+        typeof parsed.baseOctave === 'number' && Number.isFinite(parsed.baseOctave)
           ? clamp(Math.round(parsed.baseOctave), MIN_OCTAVE, MAX_OCTAVE)
           : DEFAULT_SETTINGS.baseOctave,
       sustain: Boolean(parsed.sustain),
       reverb:
-        typeof parsed.reverb === 'number'
+        typeof parsed.reverb === 'number' && Number.isFinite(parsed.reverb)
           ? clamp(parsed.reverb, 0, 1)
           : DEFAULT_SETTINGS.reverb,
       chorus:
-        typeof parsed.chorus === 'number'
+        typeof parsed.chorus === 'number' && Number.isFinite(parsed.chorus)
           ? clamp(parsed.chorus, 0, 1)
           : DEFAULT_SETTINGS.chorus,
       showNoteLabels:
@@ -53,7 +66,7 @@ export function loadSettings() {
         typeof parsed.showKeyBindings === 'boolean'
           ? parsed.showKeyBindings
           : DEFAULT_SETTINGS.showKeyBindings,
-      keyMapping: mergedMapping,
+      keyMapping: sanitizeKeyMapping(parsed.keyMapping),
     };
   } catch {
     return structuredClone(DEFAULT_SETTINGS);
@@ -77,7 +90,7 @@ export function saveSettings(settings) {
       chorus: clamp(Number(settings.chorus ?? DEFAULT_SETTINGS.chorus), 0, 1),
       showNoteLabels: Boolean(settings.showNoteLabels),
       showKeyBindings: Boolean(settings.showKeyBindings),
-      keyMapping: settings.keyMapping || createDefaultKeyMapping(),
+      keyMapping: sanitizeKeyMapping(settings.keyMapping),
     };
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(safePayload));
     return true;

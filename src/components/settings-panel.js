@@ -1,7 +1,7 @@
 import {
   DEFAULT_KEY_SLOTS,
   formatKeyDisplay,
-  normalizeKeyboardKey,
+  normalizeKeyBinding,
 } from '../config/keyboard-mapping.js';
 import { createElement } from '../utils/dom.js';
 
@@ -13,6 +13,8 @@ export class SettingsPanelComponent {
 
     this.listeningSlotId = null;
     this.captureButtons = new Map();
+    this.lastFocusedEl = null;
+    this.#onGlobalKeyDown = null;
 
     this.#renderSettingsModal();
     this.#renderHelpModal();
@@ -35,13 +37,13 @@ export class SettingsPanelComponent {
       className: 'modal-title',
       text: 'Studio Settings & Keyboard Mapping',
     });
-    const closeBtn = createElement('button', {
+    this.settingsCloseBtn = createElement('button', {
       className: 'studio-btn studio-btn--icon-sm',
       text: 'Close',
       attrs: { type: 'button' },
     });
-    closeBtn.addEventListener('click', () => this.closeSettings());
-    header.append(title, closeBtn);
+    this.settingsCloseBtn.addEventListener('click', () => this.closeSettings());
+    header.append(title, this.settingsCloseBtn);
 
     const body = createElement('div', { className: 'modal-body' });
 
@@ -153,13 +155,13 @@ export class SettingsPanelComponent {
       className: 'modal-title',
       text: 'Playing Guide & Shortcuts',
     });
-    const closeBtn = createElement('button', {
+    this.helpCloseBtn = createElement('button', {
       className: 'studio-btn studio-btn--icon-sm',
       text: 'Close',
       attrs: { type: 'button' },
     });
-    closeBtn.addEventListener('click', () => this.closeHelp());
-    header.append(title, closeBtn);
+    this.helpCloseBtn.addEventListener('click', () => this.closeHelp());
+    header.append(title, this.helpCloseBtn);
 
     const body = createElement('div', { className: 'modal-body' });
     body.innerHTML = `
@@ -215,8 +217,10 @@ export class SettingsPanelComponent {
     }
   }
 
+  #onGlobalKeyDown = null;
+
   #bindGlobalModalKeys() {
-    window.addEventListener('keydown', (e) => {
+    this.#onGlobalKeyDown = (e) => {
       if (this.listeningSlotId) {
         e.preventDefault();
         e.stopPropagation();
@@ -226,11 +230,14 @@ export class SettingsPanelComponent {
           return;
         }
 
-        if (['Shift', 'Control', 'Alt', 'Meta', 'CapsLock', 'Tab', ' '].includes(e.key)) {
+        if (
+          ['Shift', 'Control', 'Alt', 'Meta', 'CapsLock', 'Tab', ' ', 'Spacebar'].includes(e.key) ||
+          e.code === 'Space'
+        ) {
           return;
         }
 
-        const nextKey = normalizeKeyboardKey(e.key);
+        const nextKey = normalizeKeyBinding(e.code || e.key);
         if (!nextKey) return;
 
         const targetSlot = this.listeningSlotId;
@@ -244,26 +251,55 @@ export class SettingsPanelComponent {
         if (!this.settingsBackdrop.hidden) this.closeSettings();
         if (!this.helpBackdrop.hidden) this.closeHelp();
       }
-    });
+    };
+
+    window.addEventListener('keydown', this.#onGlobalKeyDown);
   }
 
   openSettings() {
+    this.lastFocusedEl = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     this.helpBackdrop.hidden = true;
     this.settingsBackdrop.hidden = false;
+    this.callbacks.onModalStateChange?.(true);
+    this.settingsCloseBtn?.focus();
   }
 
   closeSettings() {
     this.#cancelKeyCapture();
+    const wasOpen = !this.settingsBackdrop.hidden;
     this.settingsBackdrop.hidden = true;
+    if (wasOpen) {
+      this.callbacks.onModalStateChange?.(false);
+      this.lastFocusedEl?.focus?.();
+      this.lastFocusedEl = null;
+    }
   }
 
   openHelp() {
-    this.closeSettings();
+    this.lastFocusedEl = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    this.#cancelKeyCapture();
+    this.settingsBackdrop.hidden = true;
     this.helpBackdrop.hidden = false;
+    this.callbacks.onModalStateChange?.(true);
+    this.helpCloseBtn?.focus();
   }
 
   closeHelp() {
+    const wasOpen = !this.helpBackdrop.hidden;
     this.helpBackdrop.hidden = true;
+    if (wasOpen) {
+      this.callbacks.onModalStateChange?.(false);
+      this.lastFocusedEl?.focus?.();
+      this.lastFocusedEl = null;
+    }
+  }
+
+  destroy() {
+    this.#cancelKeyCapture();
+    if (this.#onGlobalKeyDown) {
+      window.removeEventListener('keydown', this.#onGlobalKeyDown);
+      this.#onGlobalKeyDown = null;
+    }
   }
 
   syncSettings(settings) {

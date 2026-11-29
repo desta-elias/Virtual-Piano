@@ -51,8 +51,27 @@
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
-  .segmented-group {
+  .instrument-quick-nav .studio-btn {
+    min-width: 44px;
+    min-height: 48px;
+  }
+
+  .modal-dialog--library {
+    height: 90vh;
+    max-height: 90vh;
+  }
+
+  .library-controls,
+  .library-body {
+    padding: var(--space-4);
+  }
+
+  .library-grid {
     grid-template-columns: 1fr;
+  }
+
+  .library-tab-btn {
+    min-height: 44px;
   }
 
   .modal-header,

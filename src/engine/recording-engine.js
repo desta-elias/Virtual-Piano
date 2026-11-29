@@ -10,27 +10,45 @@ function encodeVLQ(value) {
   return bytes;
 }
 
-function buildMidiFileBytes(recordedNotes) {
+export function buildMidiFileBytes(recordedNotes) {
   const ticksPerBeat = 480;
   const tempoMicroseconds = 500000; // 120 BPM => 500,000 us/beat => 960 ticks/sec
   const msToTicks = (ms) => Math.max(0, Math.round((ms * ticksPerBeat * 1000) / tempoMicroseconds));
 
-  const midiEvents = [];
-  for (const item of recordedNotes) {
+  const sortedNotes = [...recordedNotes].sort((a, b) => a.noteOnTime - b.noteOnTime);
+  const midiNotes = [];
+
+  for (const item of sortedNotes) {
     const keyInfo = getKeyByNote(item.note);
     if (!keyInfo) continue;
-
     const vel = Math.min(127, Math.max(1, Math.round((item.velocity ?? 0.85) * 127)));
     const onTick = msToTicks(item.noteOnTime);
-    const offTick = Math.max(onTick + 12, msToTicks(item.noteOffTime));
+    const rawOffTick = Math.max(onTick + 12, msToTicks(item.noteOffTime));
+    midiNotes.push({ midi: keyInfo.midi, vel, onTick, offTick: rawOffTick });
+  }
 
-    midiEvents.push({ tick: onTick, type: 0x90, midi: keyInfo.midi, vel });
-    midiEvents.push({ tick: offTick, type: 0x80, midi: keyInfo.midi, vel: 0 });
+  // Prevent same-pitch Note Off from crossing into a subsequent Note On tick
+  for (let i = 0; i < midiNotes.length; i += 1) {
+    const cur = midiNotes[i];
+    for (let j = i + 1; j < midiNotes.length; j += 1) {
+      if (midiNotes[j].midi === cur.midi) {
+        if (cur.offTick > midiNotes[j].onTick) {
+          cur.offTick = Math.max(cur.onTick + 1, midiNotes[j].onTick);
+        }
+        break;
+      }
+    }
+  }
+
+  const midiEvents = [];
+  for (const note of midiNotes) {
+    midiEvents.push({ tick: note.onTick, type: 0x90, midi: note.midi, vel: note.vel });
+    midiEvents.push({ tick: note.offTick, type: 0x80, midi: note.midi, vel: 0 });
   }
 
   midiEvents.sort((a, b) => {
     if (a.tick !== b.tick) return a.tick - b.tick;
-    return a.type - b.type; // Note Off before Note On at identical tick
+    return a.type - b.type; // Note Off (0x80) before Note On (0x90) at identical tick
   });
 
   const trackData = [];
@@ -114,6 +132,8 @@ export class RecordingEngine {
     // Audio export state
     this.mediaRecorder = null;
     this.recordedChunks = [];
+    this.renderCancelled = false;
+    this.eventSeq = 0;
   }
 
   getState() {
@@ -140,18 +160,34 @@ export class RecordingEngine {
     this.#startTimerLoop();
   }
 
-  recordNoteOn(note, velocity = 0.85) {
-    if (this.state !== 'recording') return;
-    const nowMs = Math.max(0, performance.now() - this.recordStartPerf);
+  recordNoteOn(note, velocity = 0.85, timestampMs = null) {
+    if (this.state !== 'recording' || !note) return;
+    const nowMs =
+      typeof timestampMs === 'number'
+        ? Math.max(0, timestampMs)
+        : Math.max(0, performance.now() - this.recordStartPerf);
 
     // Close existing open note if re-triggered before release
     if (this.openNotes.has(note)) {
-      this.recordNoteOff(note);
+      this.recordNoteOff(note, nowMs);
+    }
+
+    // Ensure no earlier note of the same pitch overlaps past this note-on timestamp
+    for (let i = this.recordedNotes.length - 1; i >= 0; i -= 1) {
+      const prev = this.recordedNotes[i];
+      if (prev.note === note) {
+        if (prev.noteOffTime > nowMs) {
+          prev.noteOffTime = Math.max(prev.noteOnTime + 1, nowMs);
+          prev.duration = prev.noteOffTime - prev.noteOnTime;
+        }
+        break;
+      }
     }
 
     const keyInfo = getKeyByNote(note);
+    this.eventSeq += 1;
     const entry = {
-      id: `${note}-${nowMs}-${Math.random().toString(36).slice(2, 7)}`,
+      id: `${note}-${this.eventSeq}`,
       note,
       midi: keyInfo ? keyInfo.midi : null,
       velocity,
@@ -162,12 +198,16 @@ export class RecordingEngine {
     this.openNotes.set(note, entry);
   }
 
-  recordNoteOff(note) {
-    if (this.state !== 'recording') return;
+  recordNoteOff(note, timestampMs = null) {
+    if (this.state !== 'recording' || !note) return;
     const entry = this.openNotes.get(note);
     if (!entry) return;
 
-    const nowMs = Math.max(entry.noteOnTime + 15, performance.now() - this.recordStartPerf);
+    const rawMs =
+      typeof timestampMs === 'number'
+        ? Math.max(0, timestampMs)
+        : Math.max(0, performance.now() - this.recordStartPerf);
+    const nowMs = Math.max(entry.noteOnTime + 4, rawMs);
     entry.noteOffTime = nowMs;
     entry.duration = nowMs - entry.noteOnTime;
     this.recordedNotes.push(entry);
@@ -175,20 +215,23 @@ export class RecordingEngine {
     this.totalDurationMs = Math.max(this.totalDurationMs, nowMs);
   }
 
-  stop() {
+  stop(timestampMs = null) {
     if (this.state === 'recording') {
-      const endMs = Math.max(0, performance.now() - this.recordStartPerf);
+      const endMs =
+        typeof timestampMs === 'number'
+          ? Math.max(0, timestampMs)
+          : Math.max(0, performance.now() - this.recordStartPerf);
       for (const entry of this.openNotes.values()) {
-        entry.noteOffTime = Math.max(entry.noteOnTime + 20, endMs);
+        entry.noteOffTime = Math.max(entry.noteOnTime + 10, endMs);
         entry.duration = entry.noteOffTime - entry.noteOnTime;
         this.recordedNotes.push(entry);
       }
       this.openNotes.clear();
       this.recordedNotes.sort((a, b) => a.noteOnTime - b.noteOnTime);
-      this.totalDurationMs = this.recordedNotes.reduce(
-        (max, item) => Math.max(max, item.noteOffTime),
-        endMs
-      );
+      this.totalDurationMs =
+        this.recordedNotes.length > 0
+          ? this.recordedNotes.reduce((max, item) => Math.max(max, item.noteOffTime), 0)
+          : 0;
       this.state = 'idle';
       this.#stopTimerLoop();
       this.onTimerUpdate(this.totalDurationMs);
@@ -198,6 +241,9 @@ export class RecordingEngine {
 
     if (this.state === 'playing' || this.state === 'paused' || this.state === 'rendering') {
       this.#cancelPlaybackTimers();
+      if (this.state === 'rendering') {
+        this.renderCancelled = true;
+      }
       if (this.mediaRecorder && this.mediaRecorder.state !== 'inactive') {
         try {
           this.mediaRecorder.stop();
@@ -258,7 +304,7 @@ export class RecordingEngine {
         // Re-trigger notes spanning across pause position so sustained phrasing continues
         this.triggeredEventIds.add(ev.id);
         this.activePlaybackNotes.add(ev.note);
-        this.onPlaybackNoteOn(ev.note, ev.velocity);
+        this.onPlaybackNoteOn(ev.note, ev.velocity, ev.id);
       }
     }
 
@@ -314,6 +360,7 @@ export class RecordingEngine {
 
     this.stop();
     this.recordedChunks = [];
+    this.renderCancelled = false;
 
     try {
       this.mediaRecorder = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream);
@@ -325,22 +372,49 @@ export class RecordingEngine {
     }
 
     return new Promise((resolve) => {
+      let settled = false;
+      const finish = (result) => {
+        if (settled) return;
+        settled = true;
+        resolve(result);
+      };
+
       const usedMime = this.mediaRecorder.mimeType || mime || 'audio/webm';
       const extension = usedMime.includes('ogg') ? 'ogg' : usedMime.includes('mp4') ? 'm4a' : 'webm';
 
       this.mediaRecorder.ondataavailable = (ev) => {
-        if (ev.data && ev.data.size > 0) {
+        if (ev.data && ev.data.size > 0 && !this.renderCancelled) {
           this.recordedChunks.push(ev.data);
         }
       };
 
+      this.mediaRecorder.onerror = () => {
+        this.recordedChunks = [];
+        this.mediaRecorder = null;
+        this.#cancelPlaybackTimers();
+        this.onPlaybackStopAll();
+        this.state = 'idle';
+        this.onTimerUpdate(0);
+        this.#emitState();
+        finish({
+          ok: false,
+          message: 'Audio encoding failed in this browser. Use Export MIDI instead.',
+        });
+      };
+
       this.mediaRecorder.onstop = () => {
+        if (this.renderCancelled) {
+          this.recordedChunks = [];
+          this.renderCancelled = false;
+          finish({ ok: false, message: 'Audio export cancelled.' });
+          return;
+        }
         if (this.recordedChunks.length > 0) {
           const blob = new Blob(this.recordedChunks, { type: usedMime });
           downloadBlob(blob, `atelier-grand-audio.${extension}`);
-          resolve({ ok: true, message: `Audio exported (${extension.toUpperCase()}).` });
+          finish({ ok: true, message: `Audio exported (${extension.toUpperCase()}).` });
         } else {
-          resolve({ ok: false, message: 'Audio export produced empty data.' });
+          finish({ ok: false, message: 'Audio export produced empty data.' });
         }
         this.recordedChunks = [];
       };
@@ -381,12 +455,12 @@ export class RecordingEngine {
         if (!this.triggeredEventIds.has(ev.id) && elapsed >= ev.noteOnTime) {
           this.triggeredEventIds.add(ev.id);
           this.activePlaybackNotes.add(ev.note);
-          this.onPlaybackNoteOn(ev.note, ev.velocity);
+          this.onPlaybackNoteOn(ev.note, ev.velocity, ev.id);
         }
         if (!this.releasedEventIds.has(ev.id) && elapsed >= ev.noteOffTime) {
           this.releasedEventIds.add(ev.id);
           this.activePlaybackNotes.delete(ev.note);
-          this.onPlaybackNoteOff(ev.note);
+          this.onPlaybackNoteOff(ev.note, ev.id);
         }
       }
 

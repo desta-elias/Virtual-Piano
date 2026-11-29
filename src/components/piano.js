@@ -1,5 +1,6 @@
 import { PIANO_KEYS } from '../config/notes.js';
 import { createElement } from '../utils/dom.js';
+import { debounce, isEditableElement } from '../utils/helpers.js';
 import { PianoKeyComponent } from './piano-key.js';
 
 const OCTAVE_RANGES = [
@@ -15,11 +16,12 @@ export class PianoComponent {
     this.onNoteStart = options.onNoteStart || (() => {});
     this.onNoteStop = options.onNoteStop || (() => {});
     this.keyComponents = new Map();
-    this.activePointers = new Map();
+    this.activePointers = new Map(); // Map<pointerId, noteName | null>
     this.activeKeysDisplay = new Set();
 
     this.#render();
     this.#bindPointerEvents();
+    this.#bindScrollSync();
   }
 
   #render() {
@@ -37,17 +39,39 @@ export class PianoComponent {
     });
 
     const metaLine = createElement('div', { className: 'piano-meta-line' });
-    metaLine.innerHTML = `
-      <span>88 Keys</span>
-      <span class="piano-meta-sep" aria-hidden="true">·</span>
-      <span>A0 – C8</span>
-      <span class="piano-meta-sep" aria-hidden="true">·</span>
-    `;
+    this.instrumentCategoryEl = createElement('span', {
+      text: 'Acoustic Pianos',
+    });
+    const sep0 = createElement('span', {
+      className: 'piano-meta-sep',
+      text: '·',
+      attrs: { 'aria-hidden': 'true' },
+    });
+    const keysSpan = createElement('span', { text: '88 Keys' });
+    const sep1 = createElement('span', {
+      className: 'piano-meta-sep',
+      text: '·',
+      attrs: { 'aria-hidden': 'true' },
+    });
+    const rangeSpan = createElement('span', { text: 'A0 – C8' });
+    const sep2 = createElement('span', {
+      className: 'piano-meta-sep',
+      text: '·',
+      attrs: { 'aria-hidden': 'true' },
+    });
     this.audioStatusEl = createElement('span', {
       className: 'audio-status-readout',
       text: 'Click any key to enable audio',
     });
-    metaLine.append(this.audioStatusEl);
+    metaLine.append(
+      this.instrumentCategoryEl,
+      sep0,
+      keysSpan,
+      sep1,
+      rangeSpan,
+      sep2,
+      this.audioStatusEl
+    );
 
     titleGroup.append(this.instrumentTitleEl, metaLine);
 
@@ -70,7 +94,8 @@ export class PianoComponent {
         text: range.label,
         attrs: { type: 'button', 'data-anchor': range.anchorNote, 'data-range': range.id },
       });
-      btn.addEventListener('click', () => {
+      btn.addEventListener('click', (e) => {
+        if (e.detail > 0) btn.blur();
         this.scrollToNote(range.anchorNote);
         this.#setActiveJumpButton(range.id);
       });
@@ -116,6 +141,10 @@ export class PianoComponent {
     return keyEl ? keyEl.dataset.note : null;
   }
 
+  #pointerSourceId(pointerId) {
+    return `pointer:${pointerId}`;
+  }
+
   #bindPointerEvents() {
     this.keybedEl.addEventListener('pointerdown', (e) => {
       if (e.button !== 0 && e.pointerType === 'mouse') return;
@@ -123,16 +152,31 @@ export class PianoComponent {
       if (!note) return;
 
       e.preventDefault();
+      if (
+        document.activeElement instanceof HTMLElement &&
+        document.activeElement !== document.body &&
+        !isEditableElement(document.activeElement)
+      ) {
+        document.activeElement.blur();
+      }
+      const sourceId = this.#pointerSourceId(e.pointerId);
+      const prevNote = this.activePointers.get(e.pointerId);
+      if (prevNote && prevNote !== note) {
+        this.onNoteStop(prevNote, sourceId);
+      }
+
       this.activePointers.set(e.pointerId, note);
-      this.onNoteStart(note, 'pointer');
+      this.onNoteStart(note, sourceId);
     });
 
     this.keybedEl.addEventListener('pointermove', (e) => {
       if (!this.activePointers.has(e.pointerId)) return;
+      const sourceId = this.#pointerSourceId(e.pointerId);
+
       if (e.pointerType === 'mouse' && (e.buttons & 1) === 0) {
         const prevNote = this.activePointers.get(e.pointerId);
         this.activePointers.delete(e.pointerId);
-        if (prevNote) this.onNoteStop(prevNote, 'pointer');
+        if (prevNote) this.onNoteStop(prevNote, sourceId);
         return;
       }
 
@@ -140,26 +184,69 @@ export class PianoComponent {
       const nextNote = this.#findNoteFromEventTarget(hoveredEl);
       const prevNote = this.activePointers.get(e.pointerId);
 
-      if (nextNote && nextNote !== prevNote) {
-        this.activePointers.set(e.pointerId, nextNote);
-        if (prevNote) this.onNoteStop(prevNote, 'pointer');
-        this.onNoteStart(nextNote, 'pointer');
+      if (nextNote !== prevNote) {
+        this.activePointers.set(e.pointerId, nextNote || null);
+        if (prevNote) this.onNoteStop(prevNote, sourceId);
+        if (nextNote) this.onNoteStart(nextNote, sourceId);
       }
     });
 
-    const releasePointer = (e) => {
+    this.#onWindowPointerEnd = (e) => {
+      if (!this.activePointers.has(e.pointerId)) return;
       const note = this.activePointers.get(e.pointerId);
-      if (!note) return;
       this.activePointers.delete(e.pointerId);
-      this.onNoteStop(note, 'pointer');
+      if (note) {
+        this.onNoteStop(note, this.#pointerSourceId(e.pointerId));
+      }
     };
 
-    window.addEventListener('pointerup', releasePointer);
-    window.addEventListener('pointercancel', releasePointer);
+    window.addEventListener('pointerup', this.#onWindowPointerEnd);
+    window.addEventListener('pointercancel', this.#onWindowPointerEnd);
   }
 
-  setInstrumentTitle(label) {
+  #onWindowPointerEnd = null;
+  #onViewportScroll = null;
+
+  #bindScrollSync() {
+    this.#onViewportScroll = debounce(() => {
+      if (!this.viewportEl) return;
+      const viewportCenter = this.viewportEl.scrollLeft + this.viewportEl.clientWidth * 0.35;
+      let closestId = 'center';
+      let closestDist = Infinity;
+
+      for (const range of OCTAVE_RANGES) {
+        const keyComp = this.keyComponents.get(range.anchorNote);
+        if (!keyComp) continue;
+        const dist = Math.abs(keyComp.element.offsetLeft - viewportCenter);
+        if (dist < closestDist) {
+          closestDist = dist;
+          closestId = range.id;
+        }
+      }
+      this.#setActiveJumpButton(closestId);
+    }, 90);
+
+    this.viewportEl.addEventListener('scroll', this.#onViewportScroll, { passive: true });
+  }
+
+  destroy() {
+    if (this.#onWindowPointerEnd) {
+      window.removeEventListener('pointerup', this.#onWindowPointerEnd);
+      window.removeEventListener('pointercancel', this.#onWindowPointerEnd);
+      this.#onWindowPointerEnd = null;
+    }
+    if (this.#onViewportScroll && this.viewportEl) {
+      this.viewportEl.removeEventListener('scroll', this.#onViewportScroll);
+      this.#onViewportScroll = null;
+    }
+    this.clearAllVisualStates();
+  }
+
+  setInstrumentTitle(label, category) {
     this.instrumentTitleEl.textContent = label;
+    if (category && this.instrumentCategoryEl) {
+      this.instrumentCategoryEl.textContent = category;
+    }
   }
 
   setAudioStatus(state, message) {
@@ -167,6 +254,7 @@ export class PianoComponent {
     if (state === 'ready') this.audioStatusEl.classList.add('is-ready');
     if (state === 'loading') this.audioStatusEl.classList.add('is-loading');
     if (state === 'fallback') this.audioStatusEl.classList.add('is-fallback');
+    if (state === 'error') this.audioStatusEl.classList.add('is-error');
     this.audioStatusEl.textContent = message;
   }
 

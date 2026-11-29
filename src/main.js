@@ -3,7 +3,7 @@ import './styles/piano.css';
 import './styles/controls.css';
 import './styles/responsive.css';
 
-import { APP_VERSION, INSTRUMENTS, MAX_OCTAVE, MIN_OCTAVE } from './config/settings.js';
+import { APP_VERSION, INSTRUMENTS, MAX_OCTAVE, MIN_OCTAVE, getInstrumentById } from './config/settings.js';
 import { createElement, qs } from './utils/dom.js';
 import { clamp } from './utils/helpers.js';
 import { loadSettings, resetStoredSettings, saveSettings } from './utils/storage.js';
@@ -17,6 +17,7 @@ import { ToolbarComponent } from './components/toolbar.js';
 import { PianoComponent } from './components/piano.js';
 import { ControlPanelComponent } from './components/control-panel.js';
 import { SettingsPanelComponent } from './components/settings-panel.js';
+import { InstrumentLibraryComponent } from './components/instrument-library.js';
 
 class VirtualPianoApp {
   constructor(rootEl) {
@@ -83,6 +84,12 @@ class VirtualPianoApp {
       onSustainChange: (note, isSustained) => {
         this.piano?.setKeySustained(note, isSustained);
       },
+      onPreviewChange: (instrumentId, isPlaying) => {
+        this.instrumentLibrary?.syncPreviewState(instrumentId, isPlaying);
+      },
+      onError: (err) => {
+        this.showToast(err?.message || 'Unable to initialize Web Audio. Click a key to retry.');
+      },
     });
 
     this.noteEngine = new NoteEngine({
@@ -106,11 +113,11 @@ class VirtualPianoApp {
       onTimerUpdate: (ms) => {
         this.controlPanel?.updateRecordingTimer(ms);
       },
-      onPlaybackNoteOn: (note, velocity) => {
-        this.noteEngine.noteOn(note, 'playback', velocity);
+      onPlaybackNoteOn: (note, velocity, eventId) => {
+        this.noteEngine.noteOn(note, eventId ? `playback:${eventId}` : 'playback', velocity);
       },
-      onPlaybackNoteOff: (note) => {
-        this.noteEngine.noteOff(note, 'playback');
+      onPlaybackNoteOff: (note, eventId) => {
+        this.noteEngine.noteOff(note, eventId ? `playback:${eventId}` : 'playback');
       },
       onPlaybackStopAll: () => {
         this.noteEngine.releaseBySourcePrefix('playback');
@@ -121,6 +128,7 @@ class VirtualPianoApp {
       noteEngine: this.noteEngine,
       baseOctave: this.settings.baseOctave,
       keyMapping: this.settings.keyMapping,
+      isAudioInitialized: () => Boolean(this.audioEngine?.isStarted && this.audioEngine?.isInitialized),
       onMappingUpdated: (noteToKeyMap) => {
         this.piano?.updateShortcutLabels(noteToKeyMap);
       },
@@ -139,12 +147,14 @@ class VirtualPianoApp {
     });
 
     this.piano = new PianoComponent(this.mainEl, {
-      onNoteStart: (note) => this.noteEngine.noteOn(note, 'pointer', 0.85),
-      onNoteStop: (note) => this.noteEngine.noteOff(note, 'pointer'),
+      onNoteStart: (note, sourceId = 'pointer') => this.noteEngine.noteOn(note, sourceId, 0.85),
+      onNoteStop: (note, sourceId = 'pointer') => this.noteEngine.noteOff(note, sourceId),
     });
 
     this.controlPanel = new ControlPanelComponent(this.mainEl, this.settings, {
       onInstrumentChange: (id) => this.#setInstrument(id),
+      onStepInstrument: (delta) => this.#stepInstrument(delta),
+      onOpenLibrary: () => this.instrumentLibrary.open(),
       onVolumeChange: (val) => this.#setVolume(val),
       onReverbChange: (val) => this.#setReverb(val),
       onChorusChange: (val) => this.#setChorus(val),
@@ -196,6 +206,11 @@ class VirtualPianoApp {
       onCaptureModeChange: (isCapturing) => {
         this.keyboardEngine.setSuspended(isCapturing);
       },
+      onModalStateChange: (isOpen) => {
+        if (isOpen) {
+          this.keyboardEngine.releaseAllKeys();
+        }
+      },
       onRemapKeySlot: (slotId, nextKey) => {
         const currentMap = { ...this.settings.keyMapping };
         const previousKey = currentMap[slotId];
@@ -232,7 +247,19 @@ class VirtualPianoApp {
         this.piano.scrollToOctave(this.settings.baseOctave);
         this.controlPanel.syncSettings(this.settings, this.#getEffectiveSustain());
         this.settingsPanel.syncSettings(this.settings);
+        this.instrumentLibrary.syncSelectedInstrument(this.settings.instrument);
         this.showToast('Settings reset to studio defaults.');
+      },
+    });
+
+    this.instrumentLibrary = new InstrumentLibraryComponent(this.shellEl, this.settings, {
+      onSelectInstrument: (id) => this.#setInstrument(id),
+      onPreviewInstrument: (id) => this.audioEngine.previewInstrument(id),
+      onStopPreview: () => this.audioEngine.stopPreview(),
+      onOpenChange: (isOpen) => {
+        if (isOpen) {
+          this.keyboardEngine.releaseAllKeys();
+        }
       },
     });
   }
@@ -243,6 +270,7 @@ class VirtualPianoApp {
     this.piano.applyDisplayPreferences(this.settings);
     this.controlPanel.syncSettings(this.settings, this.#getEffectiveSustain());
     this.settingsPanel.syncSettings(this.settings);
+    this.instrumentLibrary.syncSelectedInstrument(this.settings.instrument);
 
     requestAnimationFrame(() => {
       this.piano.scrollToOctave(this.settings.baseOctave, 'auto');
@@ -250,8 +278,8 @@ class VirtualPianoApp {
   }
 
   #syncInstrumentTitle() {
-    const inst = INSTRUMENTS.find((item) => item.id === this.settings.instrument);
-    this.piano.setInstrumentTitle(inst ? `${inst.label} Piano` : 'Acoustic Grand Piano');
+    const inst = getInstrumentById(this.settings.instrument);
+    this.piano.setInstrumentTitle(inst.label, inst.category);
   }
 
   #getEffectiveSustain() {
@@ -265,12 +293,21 @@ class VirtualPianoApp {
   }
 
   #setInstrument(id) {
-    this.settings.instrument = id;
+    const resolved = getInstrumentById(id);
+    this.settings.instrument = resolved.id;
     saveSettings(this.settings);
     this.noteEngine.releaseAll();
-    this.audioEngine.setInstrument(id);
+    this.audioEngine.setInstrument(resolved.id);
     this.#syncInstrumentTitle();
     this.controlPanel.syncSettings(this.settings, this.#getEffectiveSustain());
+    this.instrumentLibrary?.syncSelectedInstrument(resolved.id);
+  }
+
+  #stepInstrument(delta) {
+    const currentIndex = INSTRUMENTS.findIndex((item) => item.id === this.settings.instrument);
+    const safeIndex = currentIndex >= 0 ? currentIndex : 0;
+    const nextIndex = (safeIndex + delta + INSTRUMENTS.length) % INSTRUMENTS.length;
+    this.#setInstrument(INSTRUMENTS[nextIndex].id);
   }
 
   #setVolume(val) {

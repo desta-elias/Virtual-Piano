@@ -41,7 +41,10 @@ export class ToolbarComponent {
         <span>Settings</span>
       `,
     });
-    settingsBtn.addEventListener('click', () => this.onOpenSettings());
+    settingsBtn.addEventListener('click', (e) => {
+      if (e.detail > 0) settingsBtn.blur();
+      this.onOpenSettings();
+    });
 
     const helpBtn = createElement('button', {
       className: 'studio-btn',
@@ -55,7 +58,10 @@ export class ToolbarComponent {
         <span>Help</span>
       `,
     });
-    helpBtn.addEventListener('click', () => this.onOpenHelp());
+    helpBtn.addEventListener('click', (e) => {
+      if (e.detail > 0) helpBtn.blur();
+      this.onOpenHelp();
+    });
 
     actions.append(settingsBtn, helpBtn);
     header.append(brand, actions);
