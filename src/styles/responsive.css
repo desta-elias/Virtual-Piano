@@ -1,0 +1,62 @@
+/* Responsive Breakpoints — Desktop, Tablet, Mobile */
+@media (max-width: 1120px) {
+  .studio-deck {
+    grid-template-columns: 1fr;
+  }
+
+  .piano-viewport {
+    --white-key-w: 40px;
+    --white-key-h: 204px;
+    --black-key-w: 24px;
+    --black-key-h: 124px;
+  }
+}
+
+@media (max-width: 720px) {
+  .studio-shell {
+    padding: var(--space-3) var(--space-3) var(--space-5);
+    gap: var(--space-4);
+  }
+
+  .studio-header {
+    gap: var(--space-3);
+    padding: var(--space-2) 0;
+  }
+
+  .brand-name {
+    font-size: 1.0625rem;
+  }
+
+  .studio-btn {
+    min-height: 44px;
+    padding: 0.5rem 0.8rem;
+  }
+
+  .piano-stage-header {
+    padding: var(--space-3) var(--space-4);
+  }
+
+  .piano-viewport {
+    --white-key-w: 38px;
+    --white-key-h: 186px;
+    --black-key-w: 23px;
+    --black-key-h: 112px;
+  }
+
+  .controls-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .recording-transport {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .segmented-group {
+    grid-template-columns: 1fr;
+  }
+
+  .modal-header,
+  .modal-body {
+    padding: var(--space-4);
+  }
+}

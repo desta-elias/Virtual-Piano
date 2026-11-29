@@ -1,0 +1,6 @@
+{
+  "name": "Atelier Grand — Virtual Studio Piano",
+  "description": "A professional 88-key virtual piano studio built with Vanilla JavaScript, Tone.js, and Web Audio API featuring polyphonic synthesis, recording, MIDI/audio export, and customizable keyboard mapping.",
+  "requestFramePermissions": [],
+  "majorCapabilities": []
+}
